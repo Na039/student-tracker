@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>继续教育学员人数追踪</title>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<script src="echarts.min.js"></script>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body {
@@ -211,20 +211,27 @@ const PAGE_SIZE = 7;
 let allRows = [];
 
 async function loadData() {
+  let data = null;
+  let instData = null;
   try {
     const [globalRes, instRes] = await Promise.all([
       fetch('data.json?t=' + Date.now()),
       fetch('institutions.json?t=' + Date.now()).catch(() => null)
     ]);
-    const data = await globalRes.json();
-    let instData = null;
+    data = await globalRes.json();
     if (instRes && instRes.ok) {
       instData = await instRes.json();
     }
-    render(data, instData);
   } catch(e) {
     document.getElementById('subtitle').textContent = '无法加载数据';
     document.querySelector('.cards').innerHTML = '<div class="card full error-msg">请先运行 python tracker.py 生成数据</div>';
+    return;
+  }
+  // 数据拿到了就先把表格画出来：图表库挂了也不该整页空白
+  try {
+    render(data, instData);
+  } catch(e) {
+    console.error('渲染失败', e);
   }
 }
 
@@ -300,6 +307,8 @@ function render(data, instData) {
   const totals = rows.map(r => r.total);
   const qualifieds = rows.map(r => r.qualified);
 
+  const chartsOK = typeof echarts !== 'undefined';
+  if (chartsOK) {
   const trendChart = echarts.init(document.getElementById('trendChart'));
   trendChart.setOption({
     tooltip: { trigger: 'axis' },
@@ -329,6 +338,7 @@ function render(data, instData) {
     ]
   });
   window.addEventListener('resize', () => growthChart.resize());
+  }
 
   // Paginated table
   currentPage = 1;
@@ -363,6 +373,9 @@ function renderInstitutionData(instData) {
   const deltaTotalsData = topN.map(item => item.delta_total).reverse();
   const deltaQualifiedsData = topN.map(item => item.delta_qualified).reverse();
 
+  if (typeof echarts === 'undefined') {
+    document.getElementById('instChartBox').style.display = 'none';
+  } else {
   const instChart = echarts.init(document.getElementById('institutionChart'));
   instChart.setOption({
     tooltip: {
@@ -402,6 +415,7 @@ function renderInstitutionData(instData) {
     ]
   });
   window.addEventListener('resize', () => instChart.resize());
+  }
 
   // Ranking table
   const tbody = document.getElementById('instTableBody');
