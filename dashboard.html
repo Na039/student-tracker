@@ -143,6 +143,14 @@ tr:first-child td { border-top: none; }
   opacity: 0.4;
   cursor: not-allowed;
 }
+.chart-box .pagination {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.chart-box .pagination button {
+  padding: 4px 12px;
+  font-size: 12px;
+}
 .error-msg {
   text-align: center;
   padding: 40px 20px;
@@ -168,11 +176,21 @@ tr:first-child td { border-top: none; }
 <div class="chart-box">
   <h3>人数趋势</h3>
   <div id="trendChart" class="chart"></div>
+  <div class="pagination chart-pagination">
+    <button class="chart-prev" onclick="changeChartPage(-1)">« 上一页</button>
+    <span class="chart-page-info">第 1/1 页</span>
+    <button class="chart-next" onclick="changeChartPage(1)">下一页 »</button>
+  </div>
 </div>
 
 <div class="chart-box">
   <h3>每日增长</h3>
   <div id="growthChart" class="chart"></div>
+  <div class="pagination chart-pagination">
+    <button class="chart-prev" onclick="changeChartPage(-1)">« 上一页</button>
+    <span class="chart-page-info">第 1/1 页</span>
+    <button class="chart-next" onclick="changeChartPage(1)">下一页 »</button>
+  </div>
 </div>
 
 <div class="table-box" id="historyTable">
@@ -208,7 +226,11 @@ tr:first-child td { border-top: none; }
 <script>
 let currentPage = 1;
 const PAGE_SIZE = 7;
+let chartPage = 1;
+const CHART_PAGE_SIZE = 15;  // 图表每页显示最近 15 条记录（第 1 页 = 最新）
 let allRows = [];
+let trendChart = null;
+let growthChart = null;
 
 async function loadData() {
   let data = null;
@@ -270,6 +292,78 @@ function changePage(delta) {
   renderPage();
 }
 
+function initCharts() {
+  if (typeof echarts === 'undefined') {
+    // 图表库没加载出来：隐藏图表翻页条，表格和卡片照常
+    document.querySelectorAll('.chart-pagination').forEach(el => el.style.display = 'none');
+    return;
+  }
+  trendChart = echarts.init(document.getElementById('trendChart'));
+  growthChart = echarts.init(document.getElementById('growthChart'));
+  window.addEventListener('resize', () => {
+    trendChart.resize();
+    growthChart.resize();
+  });
+}
+
+function chartSlice() {
+  const totalPages = Math.max(1, Math.ceil(allRows.length / CHART_PAGE_SIZE));
+  if (chartPage > totalPages) chartPage = totalPages;
+  if (chartPage < 1) chartPage = 1;
+  const end = allRows.length - (chartPage - 1) * CHART_PAGE_SIZE;
+  const start = Math.max(0, end - CHART_PAGE_SIZE);
+  return { rows: allRows.slice(start, end), totalPages };
+}
+
+function renderChartPage() {
+  if (!trendChart || !growthChart) return;
+  const { rows, totalPages } = chartSlice();
+  if (rows.length === 0) return;
+
+  const dates = rows.map(r => r.date.slice(0, 16));
+  const totals = rows.map(r => r.total);
+  const qualifieds = rows.map(r => r.qualified);
+  const deltaTotals = rows.map(r => r.delta_total);
+  const deltaQualifieds = rows.map(r => r.delta_qualified);
+
+  trendChart.setOption({
+    tooltip: { trigger: 'axis' },
+    grid: { left: 50, right: 16, top: 20, bottom: 30 },
+    xAxis: { type: 'category', data: dates, axisLabel: { fontSize: 10, rotate: 30 } },
+    yAxis: { type: 'value', min: d => Math.floor(d.min * 0.98) },
+    series: [
+      { name: '学员总数', type: 'line', data: totals, smooth: true, lineStyle: { color: '#2563eb', width: 2 }, itemStyle: { color: '#2563eb' }, symbol: 'circle', symbolSize: 5 },
+      { name: '合格人数', type: 'line', data: qualifieds, smooth: true, lineStyle: { color: '#16a34a', width: 2 }, itemStyle: { color: '#16a34a' }, symbol: 'circle', symbolSize: 5 }
+    ]
+  }, true);
+
+  growthChart.setOption({
+    tooltip: { trigger: 'axis' },
+    grid: { left: 50, right: 16, top: 20, bottom: 30 },
+    xAxis: { type: 'category', data: dates, axisLabel: { fontSize: 10, rotate: 30 } },
+    yAxis: { type: 'value' },
+    series: [
+      { name: '学员增长', type: 'bar', data: deltaTotals, itemStyle: { color: '#2563eb' } },
+      { name: '合格增长', type: 'bar', data: deltaQualifieds, itemStyle: { color: '#16a34a' } }
+    ]
+  }, true);
+
+  const range = rows[0].date.slice(0, 10) + ' ~ ' + rows[rows.length - 1].date.slice(0, 10);
+  document.querySelectorAll('.chart-page-info').forEach(el => {
+    el.textContent = `第 ${chartPage}/${totalPages} 页 · ${range}`;
+  });
+  document.querySelectorAll('.chart-prev').forEach(b => b.disabled = chartPage <= 1);
+  document.querySelectorAll('.chart-next').forEach(b => b.disabled = chartPage >= totalPages);
+}
+
+function changeChartPage(delta) {
+  const totalPages = Math.max(1, Math.ceil(allRows.length / CHART_PAGE_SIZE));
+  const next = chartPage + delta;
+  if (next < 1 || next > totalPages) return;
+  chartPage = next;
+  renderChartPage();
+}
+
 function render(data, instData) {
   const rows = data.rows;
   allRows = rows;
@@ -302,43 +396,9 @@ function render(data, instData) {
   setTag('deltaTotalTag', dt);
   setTag('deltaQualifiedTag', dq);
 
-  // Trend chart (unchanged)
-  const dates = rows.map(r => r.date.slice(0, 16));
-  const totals = rows.map(r => r.total);
-  const qualifieds = rows.map(r => r.qualified);
-
-  const chartsOK = typeof echarts !== 'undefined';
-  if (chartsOK) {
-  const trendChart = echarts.init(document.getElementById('trendChart'));
-  trendChart.setOption({
-    tooltip: { trigger: 'axis' },
-    grid: { left: 50, right: 16, top: 20, bottom: 30 },
-    xAxis: { type: 'category', data: dates, axisLabel: { fontSize: 10, rotate: 30 } },
-    yAxis: { type: 'value', min: data => Math.floor(data.min * 0.98) },
-    series: [
-      { name: '学员总数', type: 'line', data: totals, smooth: true, lineStyle: { color: '#2563eb', width: 2 }, itemStyle: { color: '#2563eb' }, symbol: 'circle', symbolSize: 5 },
-      { name: '合格人数', type: 'line', data: qualifieds, smooth: true, lineStyle: { color: '#16a34a', width: 2 }, itemStyle: { color: '#16a34a' }, symbol: 'circle', symbolSize: 5 }
-    ]
-  });
-  window.addEventListener('resize', () => trendChart.resize());
-
-  // Growth chart (unchanged)
-  const deltaTotals = rows.map((r, i) => i === 0 ? 0 : r.delta_total);
-  const deltaQualifieds = rows.map((r, i) => i === 0 ? 0 : r.delta_qualified);
-
-  const growthChart = echarts.init(document.getElementById('growthChart'));
-  growthChart.setOption({
-    tooltip: { trigger: 'axis' },
-    grid: { left: 50, right: 16, top: 20, bottom: 30 },
-    xAxis: { type: 'category', data: dates, axisLabel: { fontSize: 10, rotate: 30 } },
-    yAxis: { type: 'value' },
-    series: [
-      { name: '学员增长', type: 'bar', data: deltaTotals, itemStyle: { color: '#2563eb' } },
-      { name: '合格增长', type: 'bar', data: deltaQualifieds, itemStyle: { color: '#16a34a' } }
-    ]
-  });
-  window.addEventListener('resize', () => growthChart.resize());
-  }
+  // Charts: 每页 15 条，第 1 页 = 最近 15 条，翻页看更早
+  initCharts();
+  renderChartPage();
 
   // Paginated table
   currentPage = 1;
