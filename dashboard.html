@@ -30,9 +30,7 @@ body {
 .last-update {
   font-size: 12px;
   color: #999;
-  text-align: center;
-  margin-top: 16px;
-  padding-bottom: 24px;
+  margin-top: 4px;
 }
 .cards {
   display: grid;
@@ -164,6 +162,7 @@ tr:first-child td { border-top: none; }
 <div class="header">
   <h1>📊 继续教育学员人数追踪</h1>
   <div class="sub" id="subtitle">加载中...</div>
+  <div class="last-update" id="lastUpdate"></div>
 </div>
 
 <div class="cards" id="cards">
@@ -206,22 +205,20 @@ tr:first-child td { border-top: none; }
   </div>
 </div>
 
-<div class="chart-box" id="instChartBox" style="display:none;">
-  <h3>🏛 机构增长排行</h3>
-  <div id="institutionChart" class="chart" style="height:400px;"></div>
-</div>
-
 <div class="table-box" id="instTableBox" style="display:none;">
-  <h3>机构排名（按学员增长降序）</h3>
+  <h3>机构排名（按学员增长降序）· <span id="instDate"></span></h3>
   <div style="overflow-x:auto;">
     <table>
       <thead><tr><th>排名</th><th>机构名称</th><th>学员总数</th><th>合格人数</th><th>合格率</th><th>学员增长</th><th>合格增长</th></tr></thead>
       <tbody id="instTableBody"></tbody>
     </table>
   </div>
+  <div class="pagination">
+    <button id="instPrev" onclick="changeInstPage(-1)">« 上一页</button>
+    <span id="instPageInfo">第 1/1 页</span>
+    <button id="instNext" onclick="changeInstPage(1)">下一页 »</button>
+  </div>
 </div>
-
-<div class="last-update" id="lastUpdate"></div>
 
 <script>
 let currentPage = 1;
@@ -237,8 +234,8 @@ async function loadData() {
   let instData = null;
   try {
     const [globalRes, instRes] = await Promise.all([
-      fetch('data.json?t=' + Date.now()),
-      fetch('institutions.json?t=' + Date.now()).catch(() => null)
+      fetch('data.json', { cache: 'no-cache' }),
+      fetch('institutions.json', { cache: 'no-cache' }).catch(() => null)
     ]);
     data = await globalRes.json();
     if (instRes && instRes.ok) {
@@ -380,16 +377,19 @@ function render(data, instData) {
   document.getElementById('deltaTotal').textContent = (dt > 0 ? '+' : '') + dt.toLocaleString();
   document.getElementById('deltaQualified').textContent = (dq > 0 ? '+' : '') + dq.toLocaleString();
 
+  // 增长卡片标注「上次」的具体时间（上一条记录）
+  const prev = rows.length > 1 ? rows[rows.length - 2] : null;
+  const prevLabel = prev ? prev.date.slice(0, 16) : '上次';
   function setTag(el, val) {
     const tag = document.getElementById(el);
     if (val > 0) {
-      tag.textContent = '↑ 较上次增加';
+      tag.textContent = `↑ 较 ${prevLabel} 增加`;
       tag.className = 'delta up';
     } else if (val < 0) {
-      tag.textContent = '↓ 较上次减少';
+      tag.textContent = `↓ 较 ${prevLabel} 减少`;
       tag.className = 'delta down';
     } else {
-      tag.textContent = '— 与上次持平';
+      tag.textContent = `— 与 ${prevLabel} 持平`;
       tag.className = 'delta';
     }
   }
@@ -415,69 +415,51 @@ function render(data, instData) {
   }
 }
 
+let instRecords = [];
+let instPage = 1;
+
+function normalizeInstRecords(instData) {
+  // 兼容两种格式：压缩格式（names 名称表 + 数值数组）与旧格式（items 里直接是对象）
+  const names = instData.names || null;
+  return (instData.records || []).map(rec => ({
+    date: rec.date,
+    items: (rec.items || []).map(it => {
+      if (Array.isArray(it) && names) {
+        return {
+          name: names[it[0]],
+          total: it[1],
+          qualified: it[2],
+          delta_total: it[3],
+          delta_qualified: it[4]
+        };
+      }
+      return it;
+    })
+  })).filter(r => r.items.length > 0);
+}
+
 function renderInstitutionData(instData) {
-  const lastRecord = instData.records[instData.records.length - 1];
-  const items = lastRecord.items;
-  if (!items || items.length === 0) return;
-
-  // Sort by delta_total descending
-  const sorted = [...items].sort((a, b) => b.delta_total - a.delta_total);
-
-  // Show sections
-  document.getElementById('instChartBox').style.display = 'block';
+  // 每期快照 = 一页；第 1 页 = 最新一期
+  instRecords = normalizeInstRecords(instData);
+  if (instRecords.length === 0) return;
+  instPage = 1;
   document.getElementById('instTableBox').style.display = 'block';
+  renderInstPage();
+}
 
-  // Bar chart - Top 15
-  const topN = sorted.slice(0, 15);
-  const names = topN.map(item => item.name).reverse();
-  const deltaTotalsData = topN.map(item => item.delta_total).reverse();
-  const deltaQualifiedsData = topN.map(item => item.delta_qualified).reverse();
+function renderInstPage() {
+  const total = instRecords.length;
+  if (instPage > total) instPage = total;
+  if (instPage < 1) instPage = 1;
+  const record = instRecords[total - instPage];
+  const date = record.date.slice(0, 10);
+  const sorted = [...record.items].sort((a, b) => b.delta_total - a.delta_total);
 
-  if (typeof echarts === 'undefined') {
-    document.getElementById('instChartBox').style.display = 'none';
-  } else {
-  const instChart = echarts.init(document.getElementById('institutionChart'));
-  instChart.setOption({
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'shadow' },
-      formatter: function(params) {
-        const idx = params[0].dataIndex;
-        const item = topN[topN.length - 1 - idx];
-        if (!item) return '';
-        return `${item.name}<br/>
-          学员总数: ${item.total.toLocaleString()}<br/>
-          合格人数: ${item.qualified.toLocaleString()}<br/>
-          学员增长: ${item.delta_total > 0 ? '+' : ''}${item.delta_total.toLocaleString()}<br/>
-          合格增长: ${item.delta_qualified > 0 ? '+' : ''}${item.delta_qualified.toLocaleString()}`;
-      }
-    },
-    grid: { left: 100, right: 40, top: 16, bottom: 20 },
-    xAxis: { type: 'value', name: '增长人数' },
-    yAxis: {
-      type: 'category',
-      data: names,
-      axisLabel: { fontSize: 11 }
-    },
-    series: [
-      {
-        name: '学员增长',
-        type: 'bar',
-        data: deltaTotalsData,
-        itemStyle: { color: '#2563eb' }
-      },
-      {
-        name: '合格增长',
-        type: 'bar',
-        data: deltaQualifiedsData,
-        itemStyle: { color: '#16a34a' }
-      }
-    ]
-  });
-  window.addEventListener('resize', () => instChart.resize());
-  }
+  document.getElementById('instDate').textContent = date;
+  document.getElementById('instPageInfo').textContent = `第 ${instPage}/${total} 页 · ${date}`;
+  document.getElementById('instPrev').disabled = instPage <= 1;
+  document.getElementById('instNext').disabled = instPage >= total;
 
-  // Ranking table
   const tbody = document.getElementById('instTableBody');
   tbody.innerHTML = '';
   sorted.forEach((item, index) => {
@@ -493,6 +475,13 @@ function renderInstitutionData(instData) {
       <td style="color:${item.delta_qualified > 0 ? '#16a34a' : '#999'}">${item.delta_qualified > 0 ? '+' : ''}${item.delta_qualified.toLocaleString()}</td>`;
     tbody.appendChild(tr);
   });
+}
+
+function changeInstPage(delta) {
+  const next = instPage + delta;
+  if (next < 1 || next > instRecords.length) return;
+  instPage = next;
+  renderInstPage();
 }
 
 loadData();
